@@ -1,0 +1,770 @@
+---
+title: "Tarea2"
+author: "Pablo Rafael Pombero Hurtado"
+date: "2022-12-16"
+output:
+  word_document: default
+  html_document: default
+---
+
+
+# La respuesta a la deficiencia de hierro en Arabidopsis thaliana requiere el factor de transcripción fosforilado URI.
+
+## Introducción
+
+El hierro es un nutriente esencial para las plantas, pero su
+exceso es tóxico debido a su papel catalítico en la formación de
+radicales hidroxilo. Así pues, la absorción de hierro está muy
+regulada y sólo se induce en caso de deficiencia de hierro. Los mecanismos de absorción de hierro están muy bien caracterizados, sin embargo, se sabe menos sobre cómo perciben la deficiencia de hierro las plantas. Se ha demostrado la existencia de un factor de transcripción IRT1 (URI) implicado como parte esencial en la vía de señalización de la defiencia de hierro en Arabidopsis thaliana. 
+
+
+# Objetivo del estudio
+
+En este estudio se pretende comparar la expresión génica en raíces entre WT y el mutante uri en condiciones +Fe y -Fe utilizando el análisis de microarrays ATH1 para explorar qué genes se ven afectados por la pérdida de función de URI.Posteriormente, se procederá a la construcción y análisis de redes de coexpresión genica, visualización y análisis de la misma en Cytoscape y estudios de enriquecimiento de términos de ontología de genes usando GOrilla y ReViGO.
+
+# Diseño experimental 
+
+Se recolectaron ARN de tejidos radiculares de plantas WT y uri cultivadas en B5 a media potencia durante 2 semanas y luego transferidas a condiciones +Fe o -Fe durante 3 días. Se prepararon dos réplicas biológicas por genotipo y por condición. Nuestras muestras estudio son:
+
+-WT: Muestra silvestre con condiciones -Fe.
+-WT_Fe: Muestra silvestre con condiciones +Fe.
+-uri: Muestra con el gen uri mutado en condiciones -Fe.
+-uri_Fe: Muestra con el gen uri mutado en condiciones +Fe.
+
+Como organismo estudio se utilizó Arabidopsis thaliana.
+
+# Flujo de trabajo
+
+En primer lugar, descargamos las muestras de datos transcriptómicos de la base de datos Gene Expression Omnibus. Usando el paquete affy procedimos a la lectura de los ficheros .CEL y su posterior normalización. Se obtuvieron los niveles de expresión y calculamos la expresión media de cada muestra. El siguiente paso fue el análisis de expresión diferencial usando el paquete limma para extraer los genes expresados diferencialmente. Posteriormente, se llevó a cabo un análisis de la correlación entre los perfiles de expresión génica.
+El siguiente paso será la construcción de la matriz de adyacencia estableciendo previamente un umbral de corte, buscando un término medio entre lograr una red libre de escala con un R² cercano a 1 y una alta conectividad media. Procedimos a la visualización de la red generada usando Cytoscape. 
+Se realizaron análisis topológicos para determiner si la red generada era libre de escala mediante el test de Kolmogorov-Smirnov y mediante regression lineal. Se analizaron la presencia de hubs y su visualización en Cytoscape. También se quiso comprobar si nuestra red era una red de mundo pequeño para ello generamos redes aleatorias con la función barabasi.game. 
+Finalmente para profundizar en el análisis de nuestra red, recurrimos a técnicas de clustering. Utilizamos la combinación de dos técnicas: clustering jerárquico y clustering de partición en torno a centroides (PAM). Para elegir qué combinación de algoritmo utilizado y número de clúster es mejor o de mayor calidad usamos un criterio llamado silueta usando la función silhouette.
+
+
+
+## Análisis de expresión génica diferencial, construcción de la red de coexpresión génica y visualización de la red
+
+### Análisis de la expresión génica diferencial 
+
+
+El criterio de selección consiste, por un lado, en fijar un umbral (2, 4 u 8 para activados y 1/2,1/4 y 1/8 para reprimidos) en función de cómo de diferencialmente expresado esté el tratamiento respecto al control. Como hemos usado log2, estos valores serían 1, 2 y 3. Hay que tener en cuenta que estos valores tendrán signo positivo en el criterio de genes diferencialmente activados y signo negativo en el de genes diferencialmente reprimidos. Aquellos valores que sobrepasen el umbral fijado en su caso se considerarán activados o reprimidos. 
+
+Por otro lado, utilizamos un método basado en inferencia estadística: para cada gen montamos un contraste de hipótesis. La hipótesis nula (H0) es la igualdad de los niveles de expresión medios, la hipótesis alternativa (H1) es la expresión diferencial. Asumimos normalidad y calculamos el estadístico t de student moderada, que se hace cuando se tienen pocas réplicas, asumiendo que todos los genes varían de forma similar. A partir de este estadístico se calcula un p-valor para cada gen y se establece un nivel de significancia (típicamente 0.05 o 0.01). Dado que el test se hace un número de veces igual al número de genes presentes en la placa, nos equivocaríamos mucho (problema del testeo múltiple). Por esta razón es necesario corregir el p-valor con técnicas como Benjamini-Hochberg para calcular un q-valor, que será sobre el que estableceremos el umbral.
+
+En nuestro caso usamos una combinación de los dos métodos anteriores, calculándose dos cosas para cada gen: el fold-change (log2fc) y el q-valor. Para que un gen se exprese de forma diferencial debe haber cambiado sustancialmente según el fold-change y a la vez dicho cambio ser significativo según el q-valor. Los umbrales utilizados serán 1.5 para el log2fc y 0.05 para el q-valor. Decidimos ser más permisivos con el q-valor utilizado que el descrito en el artículo de procedencia de los datos ya que en este se aplica DesEQ2 para obtener los genes diferencialmente expresados, algo que creemos poco apropiado teniendo en cuenta el número de réplicas que hay para cada condición.
+
+
+En primer lugar, se descargan las muestras y se leen con la función *ReadAffy*. Procedemos a realizar una normalización con la función *rma* para eliminar el ruido producido por la variabilidad experimental conservando la variabilidad biológica de interés. Extraemos los niveles de expresión en una matriz llamada expression.level usando la función *exprs*. Seguido a esto, calcularemos la expresión media de cada muestra y lo guardaremos en una matriz llamada mean.expression.
+
+Para comenzar el análisis de expresión génica diferencial, generaremos una matriz que ordena las muestras biológicas en función de las réplicas usando la función *model.matrix*, posteriormente, con la función *lmfit* calcularemos la media de las réplicas. En el siguiente paso, usando la función *makeContrasts* debemos especificar el número de comparaciones a realizar, en este caso he considerado suficiente comparar el control (WT sin tratamiento de Fe) con el resto de condiciones. Para realizar un ajuste a un modelo lineal usaremos la función *contrasts.fit* la cual nos calcula los fold change, y por otro lado, con la función *eBayes* calcularemos los q-valores usando una t de student moderada basándonos en interferencia bayesiana. 
+
+Por último, generaremos una matriz que tenga por filas los DEGs (genes expresados diferencialmente) y por columnas sus niveles de expresión. Cabe destacar que en R usaremos la matriz traspuesta para poder procesar los datos. Para ello usaremos la función *DEG.selection*. 
+
+Como podemos observar el número de genes expresados diferencialmente es 1279.
+
+
+```{r}
+
+library(affy)
+
+microarrays <- ReadAffy(verbose=TRUE)  #Se pone verbose para que te salgan todas las muestras de tu carpeta.
+microarrays
+
+#Normalización
+microarray.data <- rma(microarrays) #Separa el ruido de lo que tiene significado biológico
+
+#Extraemos los niveles de expresión
+expression.level <- exprs(microarray.data)
+head(expression.level)
+dim(expression.level)
+
+sampleID <- c("WT.1", "WT.2", "uri.1", "uri.2", "WT_Fe.1", "WT_Fe.2", "uri_Fe.1", "uri_Fe.2")
+colnames(expression.level) <- sampleID
+
+
+#Calculamos la expresion media de cada muestra
+WT <- (expression.level[,"WT.1"] + expression.level[,"WT.2"])/2
+WT_Fe <- (expression.level[,"WT_Fe.1"] + expression.level[,"WT_Fe.2"])/2
+uri <- (expression.level[,"uri.1"] + expression.level[,"uri.2"])/2
+uri_Fe <- (expression.level[,"uri_Fe.1"] + expression.level[,"uri_Fe.2"])/2
+
+mean.expression <- matrix(c(WT,WT_Fe,uri,uri_Fe),nrow=4,ncol=length(WT),byrow=TRUE)
+colnames(mean.expression) <- names(WT)
+rownames(mean.expression) <- c("WT","WT_Fe","uri","uri_Fe")
+
+
+#Se pone byrow=TRUE para cambiar las columnas que seran los genes y las filas las condiciones.
+
+#Expresion diferencial#
+library(limma)
+
+experiment.design <- model.matrix(~ -1+factor(c(1,1,2,2,3,3,4,4)))
+colnames(experiment.design) <- c("WT","WT_Fe","uri","uri_Fe")
+
+fit <- lmFit(expression.level, experiment.design)
+
+fit
+
+#Tenemos que hacer más comparaciones, control frente a todas las condiciones es suficiente
+contrast.matrix <- makeContrasts(WT_Fe-WT, uri-WT, uri_Fe-WT, levels=c("WT","WT_Fe","uri","uri_Fe"))
+
+contrast.matrix
+fit2 <- contrasts.fit(fit, contrast.matrix)
+ebayes <- eBayes(fit2)
+
+WT_Fe.control <- topTable(ebayes, number=22810,coef=1,sort.by="logFC")  #Coef=1 se refiere a la comparación en cuestion.
+head(WT_Fe.control)
+
+#Segunda funcion: Hace un bucle for que te guarda todos los activados y reprimidos para cada comparacion, te hace todas a la vez
+DEG.selection <- function(processed.data,number.comparisons,number.genes,fold.change.threshold,log.pvalue.threshold)
+{
+  
+  ## Initialize an empty character vector
+  DEGs <- character()
+  
+  ## For loop to go through all the comparisons
+  for(i in 1:number.comparisons)
+  {
+    ## Generate table with differential expression information
+    DEGs.partial <- topTable(processed.data, number=number.genes,coef=i)
+    ## Extract fold-change, q-value exponent and probe names form DE information
+    fold.change <- DEGs.partial[["logFC"]]
+    log.p.value <- -log10(DEGs.partial[["adj.P.Val"]])
+    probe.names <- rownames(DEGs.partial)
+    
+    ## Determine activated genes as those exceeding the fold change threshold with the given statistical significance
+    activated <- (fold.change > fold.change.threshold) & (log.p.value > log.pvalue.threshold)
+    ## Determine activated genes as those exceeding the fold change threshold with the given statistical significance
+    inhibited <- (fold.change < - fold.change.threshold) & (log.p.value > log.pvalue.threshold)
+    
+    ## Extract probe names for activated and inhibited genes
+    activated.genes <- probe.names[activated]
+    inhibited.genes <- probe.names[inhibited]
+    
+    ## Add the activated and inhibited genes in the current comparison to the accumulator of DEGs
+    DEGs <- c(DEGs, activated.genes, inhibited.genes)
+  }
+  
+  ## Output the accumulator of DEGs after removing repetitions
+  return(unique(DEGs))
+}
+
+diff.expr.genes <- DEG.selection(processed.data=ebayes,number.comparisons=3,number.genes=22810,fold.change.threshold=1,log.pvalue.threshold=1)
+length(diff.expr.genes)
+
+## Extraemos los niveles de expresión de los genes expresados de forma diferencial. Solo extraemos las filas que corresponden a los genes expresados de forma diferencial
+diff.expr <- mean.expression[,diff.expr.genes]
+dim(diff.expr) #4 Numero de condiciones y 1279 numero de genes expresados diferencialmente. Tenemos la matriz mean expresion con DEG (genes expresados diferencialmente)
+#Ahora calculamos la matriz de correlacion, enfretamos gen con gen y vemos la correlacion, el gen consigo mismo se correlacionará máximo.
+
+
+```
+
+### Análisis de la correlación entre los perfiles de expresión génicos
+
+A continuación, se lleva a cabo un análisis de la correlación entre los perfiles de expresión, que nos permita determinar si dos genes se coexpresan o no. El criterio usado será el de comparar la correlación entre sus perfiles de expresión. La correlación toma valores desde -1 hasta 1, así si tenemos una correlación positiva cercana a 1 quiere decir que el conjunto de genes se coexpresan, si la correlación es cercana a 0 no existe correlación entre ellos, y por el contrario si la correlación es negativa cercana a -1 los perfiles de expresión son simétricos.
+
+Para analizar la coexpresión entre dos genes usaremos el valor absoluto de sus correlaciones, para así tener en cuenta tanto efectos positivos como negativos. Por otro lado, si queremos descartar los valores pequeños manteniendo los valores mayores, se usa una potencia del valor absoluto (||) de la correlación. 
+
+En nuestro caso, por sencillez, solo consideraremos correlaciones positivas por lo que asumiremos que dos genes se coexpresan cuando sus perfiles de expresión son idénticos. 
+
+Procederemos a calcular la matriz de correlaciones usando la función *cor* que nos calculará la correlación entre los perfiles de expresión. La matriz resultante es una matriz cuadrada donde tanto el número de filas como el de columnas corresponderá al número de genes. 
+
+
+```{r}
+
+## Calcula la matriz de correlación entre los perfiles de los DEGs del paso anterior.
+
+gene.correlation<-cor(diff.expr)
+dim(gene.correlation)
+gene.correlation[1:3,1:3]
+
+``` 
+
+
+### Construcción de la red, determinación de la matriz de adyacencia. 
+
+El siguiente paso será la construcción de la matriz de adyacencia, que por definición es una matriz cuadrada de orden nxn que tiene por filas y por columnas los nodos (genes). Para la construcción de una red será necesario establecer un umbral de corte, que será el valor específico de correlación que asumiremos como significativamente alto como para suponer que dos genes se coexpresan. 
+
+Para determinar esto, vamos a exigir que la red de coexpresión génica siga una tendencia de potencial negativa y se considera una red libre de escala.
+
+Las redes libres de escala son un tipo de redes en las cuales probabilidad de encontrar un nodo con un bajo grado de forma aleatoria es alta, mientras que la probabilidad de encontrar un nodo con un alto grado de forma aleatoria es baja.
+Estas redes presentan una serie propiedades beneficiosas que hace que sean tan imprescindible en diversos sistemas. Alguna de ellas son:
+
+-Existencia de nodos concentradores o hubs: El hecho de la distribución de nodos siga una tendencia de potencial negativa implica que la mayoría de nodos tienen un número bajo de vecinos, sin embargo existen unos pocos nodos con un número elevado de vecino o alta conectividad.A estos nodos se les denomina nodos concentradores o hubs y juegan un papel central en las propiedades de las redes libres de escala.
+
+-Rápida propagación de la información: Las redes libres de escala presentan diámetros, radios y longitudes medias de caminos mínimos pequeños en comparación con redes aleatorias. Esto implica que la información se propaga rápidamente por la red ya que se puede "viajar" rápidamente de cualquier nodo a cualquier nodo.La existencia de estos hubs juega un papel importante en esta propiedad.
+
+-Robustez a fallos o ataques aleatorios: La eliminación de nodos de forma aleatoria afectará con una alta probabilidad a un nodo con un grado bajo, por lo tanto es de esperar que el efecto sobre las propiedades globales de la red sea despreciable debido a la baja conectividad del nodo seleccionado aleatoriamente.
+
+-Fragilidad a ataques dirigidos: Sin embargo, la eliminación o ataque específicamente dirigido a un nodo concentrador o hub afectará a un gran número de nodos debido a su alta conectividad. Esto afectaría a la velocidad de propagación de información en la red.
+
+Usualmente se busca un compromiso entre lograr una red libre de escala con un valor de R2 cercano a 1 y una alta conectividad media (mínimo más de 10 vecinos).
+Realizaremos un bucle for que analice cada uno de los umbrales desde 0,7 hasta 0,99 y representaremos en gráficos independientes la conectividad media y los valores de R2. Observamos una tendencia general la cual conforme aumenta el umbral, hay una menor conectivad media (menor número de vecinos), sin embargo, el valor de R2 aumenta cada vez, indicando que nuestra red se ajusta a una potencial negativa, y por tanto es una red libre de escala.
+
+En este caso hemos escogido un umbral de 0,99, el cual presenta un R2 de 0.664 y una conectividad media de 33.989. 
+
+Por último, usando la función *graph.adjacency* crearemos el archivo de nuestra red para la posterior visualización en Cytoscape y lo guardaremos en formato .gml usando la función *write.graph*
+
+```{r}
+
+## Paso 3: Construcción de la red, determinación de la matriz de adyacencia. 
+
+library(igraph)
+
+thresholds <- seq(from=0.70,to=0.99,by=0.01)
+mean.connectivities <- vector(length=length(thresholds))
+scale.free.R2 <- vector(length=length(thresholds))
+
+
+## Go through all the correlation thresholds
+for(i in 1:length(thresholds))
+{
+  print(thresholds[i])
+  ## Construct the network corresponding to the current threshold being checked
+  ## Adjacency matrix
+  current.adjacency <- (gene.correlation > thresholds[i] & gene.correlation < 1) 
+  ## Network
+  threshold.network <- graph.adjacency(current.adjacency, mode="undirected")
+  
+  ## Compute node degrees
+  node.degrees <- degree(threshold.network)
+  
+  ## Keep track of the mean connectivity or mean node degree of the current network
+  mean.connectivities[i] <- mean(node.degrees)
+  
+  ## Check scale free property
+  h <- hist(node.degrees)
+  ## Compute degree frequencies
+  degree.frequencies <- table(node.degrees)
+  ## Determine linear regression for logarithmic transformed degree frequencies
+  lm.r <- lm(log10(as.numeric(names(degree.frequencies[-1]))) ~ log10(degree.frequencies[-1]))
+  ## Extract R squared as a measure of adjustment to the scale free property
+  s.lm <- summary(lm.r)
+  scale.free.R2[i] <- s.lm[["adj.r.squared"]]
+}
+
+plot(thresholds,mean.connectivities,type="o",col="red",lwd=3,xlab="Correlation Threshold",ylab="Mean connectivity")
+plot(thresholds,scale.free.R2,type="o",col="blue",lwd=3,xlim=c(0.7,1),xlab="Correlation Threshold",ylab="Scale Free Model Fit (R²)")
+names(mean.connectivities) <- thresholds
+names(scale.free.R2) <- thresholds
+mean.connectivities
+scale.free.R2
+
+##En mean conectivities vemos cual es el threshold que está más cerca de 10 (pero por encima suya).
+#En nuestro caso es en 0.99 que da 32,989
+
+
+adjacency.099 <- (gene.correlation > 0.99) & (gene.correlation < 1)
+gene.coexpression.network <- graph.adjacency(adjacency.099, mode="undirected")
+
+write.graph(gene.coexpression.network,file="ath_gene_coexpression_network.gml",format="gml")
+
+## Para leer una red en formato gml
+gene.coexpression.network <- read.graph(file="ath_gene_coexpression_network.gml",format="gml")
+
+gene.coexpression.network
+
+
+```
+
+## Estudio de la topología de la red 
+
+### Distribución del grado de los nodos, ajuste a una red libre de escala 
+
+En este análisis nos centraremos en estudiar algunas de las propiedades topologicas locales más importantes, como lo son los grados de los nodos y el coeficiente de agrupamiento, así como en las correspondientes extensiones
+a las propiedades globales, es decir, la distribución del grado de los nodos o el coeficiente de agrupamiento medio. 
+
+En primer lugar, determinaremos si nuestra red es libre de escala. Cargamos la red usando la red usando la función *read.graph*. Seguidamente, comprobaremos si la distribución del grado de los nodos se ajusta a una potencial negativa aplicando bien el test de Kolmogorov-Smirnov o bien regresión lineal.
+
+Si nos basamos en el test de Kolmorov Smirnov realizaremos un contraste de hipótesis para validar si nuestra red es libre de escala: 
+
+ Ho: Red libre de escala
+ H1: Red no libre de escala
+
+Como el p-valor obtenido (0.3088) es un valor alto, no podemos rechazar la hipótesis nula y se asume que la distribución del grado de los nodos se ajusta a una potencial negativa y por lo tanto, nuestra red es libre de escala. 
+
+Para confirmarlo, representaremos un histograma, el cual representa la frecuencia relativa de grados en los nodos de la red. Como podemos observar, vemos que la probabilidad de encontrar un nodo con un bajo grado de forma aleatoria es alta, mientras que la probabilidad de encontrar un nodo con un alto grado de forma aleatoria es baja. 
+
+```{r}
+
+
+## Distribución del grado de los nodos, ajuste a una red libre de escala
+
+
+network.degree.distribution <- degree.distribution(gene.coexpression.network)
+fit.scale.free <- power.law.fit(network.degree.distribution)
+fit.scale.free[["KS.p"]]
+
+## Ho: Red libre de escala
+## H1: Red no libre de escala
+
+#Obtenemos un p-valor de 0,308 cercano a 1 por tanto no se rechaza la hipótesis nula y se asume
+#que la distribucion del grado de los nodos se ajusta a una potencial negativa, y por tanto, es
+#es una red libre de escala.
+
+
+network.degrees <- degree(gene.coexpression.network)
+network.degrees
+degree.histogram <- hist(network.degrees,freq=FALSE,col="blue",xlab="Node degree", ylab="Probability",main="Degree distribution")
+
+
+## Con el histograma se puede intuir que la red es libre de escala.
+```
+
+Otro método para validad si nuestra red es libre de escala es realizar una regresión lineal con la función *lm*. Al igual que el otro método realizamos un contraste de hipótesis:
+
+ Ho: Red no libre de escala
+ H1: Red libre de escala
+
+Para ello, calculamos las frecuencias absolutas del grado de los nodos y eliminamos el primer valor, correspondiente a 0, para poder realizar la transformación logarítmica. Con la función summary podemos ver el valor de R2 (0,664) y el p-valor obtenido (2,2e-16), por lo que no podemos rechazar la hipótesis nula y se concluye que nuestra red es libre de escala.
+
+```{r}
+
+#Otra forma de determinar si nuestra red es libre de escala es a través de la regresión lineal.
+
+# Calculo del grado de los nodos
+network.degrees <- degree(gene.coexpression.network)
+# Calculo de la frecuencia absoluta del grado de los nodos
+degree.frequencies <- table(network.degrees)
+
+degree.frequencies
+# Eliminamos nodos con grado 0 para poder aplicar log10
+degree.frequencies.no.0 <- degree.frequencies[-1]
+
+degree.frequencies.no.0
+
+# Transformación logar??tmica
+log10.degrees.frequencies <- log10(degree.frequencies.no.0)
+log10.node.degrees <- log10(as.numeric(names(degree.frequencies.no.0)))
+
+# Regresión lineal
+lm.r <- lm(log10.degrees.frequencies ~ log10.node.degrees)
+summary(lm.r)
+
+## Ho: Red no libre de escala
+## H1: Red libre de escala
+## Se tiene un pvalor bajo (< 2.2e-16), por lo que se acepta la hipotesis nula y podemos decir que la red es libre de escala.
+
+
+```
+
+### Determinación de los hubs de la red
+
+Una de las características de las redes libres de escala es la existencia de nodos concentradores o hubs, los cuales son un grupo de nodos de un número reducido que tienen un gran número de vecinos o que están altamente conectados. Por lo tanto, el siguiente paso en nuestro análisis será la determinación de estos hubs y su posterior visualización usando un gradiente de coloración en Cytoscape.
+
+Para la determinación de los hubs procederemos de dos formas diferentes. La primera de ellas será conocer la puntuación de los posibles hubs usando la función *hub.score* y las guardaremos en un archivo .txt. Posteriormente será necesario fijar un umbral a partir del cual se asuma que un nodo es considerado como hub. En nuestro caso, asumiremos que un nodo es hub cuando se encuentre por encima del 95%. Una vez fijado el umbral obtenemos que el número de hubs en nuestra red es de 64.
+
+
+```{r}
+
+## Identificación de los hubs y generación de los ficheros de atributos, txt y html.
+network.hub.scores <- hub.score(gene.coexpression.network)
+hub.score.attributes <-network.hub.scores[["vector"]]
+
+write.table(hub.score.attributes,file="hub_score_attributes.txt",quote=FALSE,col.names = FALSE)
+
+quatile.095 <- quantile(hub.score.attributes,prob=0.95)
+
+hubs.values <- hub.score.attributes[hub.score.attributes > quatile.095]
+hubs.names <- names(hubs.values)
+length(hubs.names)
+
+
+```
+
+Otra forma para la determinación de los hubs será usando el grado de los nodos. Procederemos de la misma forma, asumiendo que solo aquellos nodos que tengan grados por encima del 95% se considerarán hubs. Aquellos nodos que superen el umbral tendrán una puntuación de 1, mientras que aquellos que no lo superan tendrán una puntuación de 0. Guardamos estas puntuaciones en un archivo .tsv.
+
+```{r}
+
+#NO CALCULEMOS HUB POR HUB.SCORE SINO POR DEGREE. Calculamos percentil 85 al network.degree
+#Definimos como hubs a los nodos que tienen grados por encima del 85%
+degree.threshold <-quantile(x = network.degrees, prob= 0.85)
+hubs.identification <- network.degrees
+which(hubs.identification> degree.threshold)
+
+hubs.identification[network.degrees > degree.threshold] <- 1
+hubs.identification[network.degrees <= degree.threshold] <- 0
+
+hubs.identification
+write.table(hubs.identification, file="hubs_network.tsv", sep="\t", quote=FALSE)
+
+library(annaffy)
+
+
+
+hubs.table <- aafTableAnn(hubs.names, "ath1121501.db", aaf.handler())
+saveHTML(hubs.table, file="hubs_table.html")
+saveText(hubs.table, file="hubs_table.txt")
+
+```
+
+
+
+Como hemos mencionado, la presencia de hubs o nodos concentradores es de muy útil importancia para que la información de la red fluya muy rápidamente. Esto hace que sea interesante realizar un enriquecimiento de términos de ontología génica usando GOrilla y REViGO para determinar qué procesos son importantes.
+
+Procesos:
+
+| Término de GO | Descripción                                            | q-valor | Genes representativos                                            |
+|---------------|--------------------------------------------------------|---------|------------------------------------------------------------------|
+| GO:0051707    | response to other organism                             | 1.17E-1 | AT1G28190  AT5G43580  AT5G06740  AT1G17860  AT4G29050  AT3G16530 |
+| GO:0009607    | response to biotic stimulus                            | 4.43E-2 | AT1G28190  AT5G43580  AT5G06740  AT1G17860  AT4G29050  AT3G16530 |
+| GO:0009605    | response to external stimulus                          | 1.47E-1 | AT1G28190  AT5G43580  AT5G06740  AT1G17860  AT4G29050  AT3G16530 |
+| GO:2000022    | regulation of jasmonic acid mediated signaling pathway | 1.76E-1 | AT2G38240  AT5G05600                                             |
+| GO:0002239    | response to oomycetes                                  | 1.57E-1 | AT5G06740  AT4G29050  AT3G16530                                  |
+
+
+
+Función:
+
+| Término de GO | Descripción             | q-valor | Genes representativos |
+|---------------|-------------------------|---------|-----------------------|
+| GO:0120091    | jasmonic acid hydrolase | 3.1E-2  | AT2G38240  AT5G05600  |
+
+
+
+Para el estudio de los componentes no hay términos GO con un valor p de enriquecimiento superior al valor especificado.
+
+
+
+
+
+### Cálculo del coeficiente de agrupamiento, longitud media de camino mínimo y ajuste a red de mundo pequeño 
+
+La transitividad es un parámetro que representa el grado de agrupamiento entorno a un nodo y por lo tanto se denomina también coeficiente de agrupamiento. Este parámetro varía de 1 a 0, siendo 1 (cuando todos los vecinos del nodo de interés son vecinos entre sí) y 0 (cuando todos los vecinos del nodo de interés no son vecinos entre sí).
+
+La transitividad obtenida es 0,6316, lo que quiere decir que alrededor de 6 de cada 10 nodos son también vecinos entre sí.
+
+
+Otro parámetro de interés sería calcular la longitud media de los caminos mínimos que representa la probabilidad de encontrar un camino mínimo de longitud k de forma aleatoria en la red. En nuestro caso equivale a 5,965.
+
+
+```{r}
+
+## Coeficiente medio de agrupamiento, longitud media de camino mínimo y ajuste a red de 
+## mundo pequeño
+
+network.clustering.coefficient <- transitivity(gene.coexpression.network,type="global")
+
+network.clustering.coefficient
+
+average.path.length(gene.coexpression.network, directed=FALSE)
+
+
+```
+
+
+El siguiente paso será determinar si nuestra red se ajusta a una red de mundo pequeño. Una red es de mundo pequeño cuando es libre de escala, y a la vez, su coeficiente de agrupamiento medio es significativamente alto. 
+
+Para su determinación se procederá generando múltiples redes aleatorias similares a la original, de forma que el nº de nodos, aristas y su carácter de red libre de escala no cambie entre ellas. Queremos calcular que el coeficiente de agrupamiento medio de las redes aleatorias sea significativamente más bajo que el de la red original. Por lo tanto, la estimación del p-valor se hará a la inversa, es decir, un p-valor pequeño significa que nuestra red es de mundo pequeño, pues se cumple que hay pocos valores de coeficiente de agrupamiento medio que sean mayores que el de la red original.
+
+Para la generación de redes aleatorias se usará el algortimo de conexión preferencial de Barabasi, mediante la función *barabasi.game*. Generadas las redes aleatorias se realizará un bucle for que calculará los coeficientes de agrupamiento medio de cada una de ellas. Seguido a esto, estimamos un p-valor de 0, lo que quiere decir que no hay ninguna red aleatoria libre de escala que tenga un coeficiente de agrupamiento medio  mayor que la red original por lo que se asume que nuestra red es de mundo pequeño.
+
+```{r}
+
+## Evaluamos la variable para comprobar el número de nodos y aristas de la red.
+gene.coexpression.network
+
+## En cada paso se añade un nuevo nodo por lo tanto en promedio en cada paso deberíamos
+## añadir el siguiente número de aristas numero_de_aristas/numero_de_nodos
+21736/1279
+
+## Ya se deben añadir un número entero de aristas redondeamos a la baja, añadimos todos los nodos
+## menos el último y en el último paso al introducir el último nodo añadimos le resto de aristas.
+21736/16
+
+
+21736 - 1278*16
+sum(c(rep(16,1278),1288))
+
+#Debemos añadir 16 aristas en los primeros 1278 pasos y 1288 aristar en el último paso.
+
+## Generamos grafos aleatorios y calculamos su coeficiente de agrupamiento medio
+number.of.added.edges <- c(rep(16,1278),1288) 
+random.scale.free.graph <- barabasi.game(n=1279,out.seq=number.of.added.edges,directed=FALSE)
+transitivity(random.scale.free.graph)
+
+clustering.coefficients <- vector(length=1000)
+
+for(i in 1:1000)
+{
+  print(i)
+  random.scale.free.graph <- barabasi.game(n=1279,out.seq=number.of.added.edges,directed=FALSE)
+  clustering.coefficients[i] <- transitivity(random.scale.free.graph)
+}
+
+sum(clustering.coefficients > network.clustering.coefficient) / 1000
+
+#En nuestro caso, el p-valor obtenido es 0, lo que quiere decir que no hay ninguna red aleatoria libre de
+#escala que tenga un clustering coefficient mayor que la red original por lo que se asume que nuestra red es
+#de mundo pequeño.
+
+
+node.transitivity <- transitivity(gene.coexpression.network,type = "local",isolates = "zero")
+
+names(node.transitivity) <- names(V(gene.coexpression.network))
+write.table(node.transitivity,file="node_transitivity.txt",quote=FALSE,col.names = FALSE)
+
+
+
+```
+
+### Otros estudios topológicos (comparaciones)
+
+Para concluir el análisis topológico, haremos uso de ‘Analyse Network’ de Cytoscape para poder comparar dos propiedades distintas y ver cómo ambas se correlacionan. Destacaremos la comparación del grado de los nodos con la conectividad de sus vecinos (NeighborhoodConnectivity). Este último parámetro determina la conectividad media de los vecinos de un nodo determinado. Por lo tanto, como es de esperar en el siguiente gráfico vemos como a medida que aumenta el grado de los nodos aumenta la conectividad media. También observamos una muy buena regression lineal con un valor de R² de 0,96.
+
+
+## Análisis de clustering
+
+# Describir brevemente los objetivos del análisis de clustering.
+
+El clustering es una técnica de minería de datos dentro de la disciplina de Inteligencia Atitificial que se encarga de identificar de forma automática agrupaciones o clústeres de elementos de acuerdo a una medida de similitud entre ellos. 
+
+El objetivo fundamental sería identificar clústeres que presenten las siguientes características:
+
+➢ La similitud media entre elementos del mismo clúster sea alta: Similitud intra-clúster alta.
+➢ La similitud media entre elementos de distintos clústeres sea baja: Similitud inter-clúster baja.
+
+# Determinar usando el criterio de la silueta el mejor algoritmo y número de clústeres a utilizar.
+
+Como hemos mencionado anteriormente, para poder identificar los diferentes clústeres deberemos definir una medida de similitud entre los elementos. Una de las más utilizadas está basada en la correlación de Pearson. Esta expresión establece que la distancia entre dos genes es igual a 1 menos la correlación entre ambos. Por lo tanto, podemos tener distancias desde 0 hasta 2, siendo 0 (cuando la correlación entre los genes sea 1) y 2 (cuando la correlación entre los genes sea -1). 
+
+Existen diferentes técnicas de Clustering dependiendo de cómo formemos los grupos de elementos o clústeres. Principalmente destacan dos:
+
+➢ *Clustering jerárquico*: En esta técnica partimos de una situación en la que tenemos todos los individuos separados y los unimos según su similitud.
+
+➢ *Clustering de partición*: En esta técnica partimos de un único grupo que se va dividiendo en los sucesivos pasos hasta llegar a una situación en la que tenemos todos los individuos en grupos separados.
+
+En cuanto a la técnica de clustering jerárquico la principal ventaja es que no es necesario especificar el número de clústeres a priori, sino que es posible seleccionarlo según un umbral de corte. La principal desventaja sería la acumulación de errores sin ser posible su reajuste.
+
+Por otro lado, en cuanto a las técnicas de clustering de partición nos centraremos la técnica de clustering de partición en torno a centroides (PAM). En este método será imprescindible fijar un número de clústeres que se quieran formar. Sin embargo, como principal ventaja destaca que en cada paso se realiza un reajuste y mejora de los clústeres construidos para evitar la propagación de errores. 
+
+Una vez realizadas las diferentes técnicas de clustering, será necesario especificar un valor númerico a cada una de ellas, y elegir qué combinación de algoritmo utilizado y número de clúster es mejor o de mayor calidad.
+
+El criterio utilizado como medida de la calidad se llama *silueta*. Este criterio sigue el principal objetivo de las técnicas de clusterin que hemos mencionado, es decir que la similitud intra-clúster sea alta, mientras que la similitud inter-clúster sea baja. 
+
+Si el algoritmo está muy bien clasificado, se cumplirá el objetivo y la silueta tomará un valor cercano a 1. Sin embargo, si está mal clasificado, ocurrirá lo contrario, es decir, que la similitud intra-clúster sea baja y la similitud inter-clúster sea alta, tomando valores cercano a -1.
+
+Aplicando la función de R *silhouette* calcularemos la silueta a cada una de las variables que guarda los distintos procesos de clústering utilizados. Finalmente, representamos ambas variables en un gráfico para poder visualizar cuál es la combinación de algoritmo y nº de clústeres que tienen una mejor silueta. En nuestro caso escogeremos PAM 2.
+
+```{r}
+
+## Para la identificación de clusteres o grupos de genes co-expresados en la red necesitamos 
+## instalar los siguientes paquetes.
+
+library("cluster")
+
+
+## La identificación de clústeres o grupos de elementos se basa en una medida de similitud.
+## La medida de similitud seleccionada en este estudio es 1 - correlacion
+similarity.matrix <- 1 - gene.correlation
+
+
+## La función hclust usando la matriz de similitudes como distancias y el método promedio
+## para recalcular distancias calcula el clustering jerárquico.
+hierarchical.clustering <- hclust(as.dist(similarity.matrix),method="average")
+
+## La función cutree permite cortar el árbol generado en el clustering jerárquico a distintas
+## alturas para producir distintos números de clústeres.
+hclust.2 <- cutree(hierarchical.clustering,k=2)
+hclust.3 <- cutree(hierarchical.clustering,k=3)
+hclust.4 <- cutree(hierarchical.clustering,k=4)
+hclust.5 <- cutree(hierarchical.clustering,k=5)
+hclust.6 <- cutree(hierarchical.clustering,k=6)
+hclust.7 <- cutree(hierarchical.clustering,k=7)
+hclust.8 <- cutree(hierarchical.clustering,k=8)
+hclust.9 <- cutree(hierarchical.clustering,k=9)
+hclust.10 <- cutree(hierarchical.clustering,k=10)
+
+## La función pam usa la matriz de similitudes como distancias para determinar clústeres
+## según el método de partición entorno a medoides.
+pam.2 <- pam(as.dist(similarity.matrix),k=2,diss=TRUE)
+pam.3 <- pam(as.dist(similarity.matrix),k=3,diss=TRUE)
+pam.4 <- pam(as.dist(similarity.matrix),k=4,diss=TRUE)
+pam.5 <- pam(as.dist(similarity.matrix),k=5,diss=TRUE)
+pam.6 <- pam(as.dist(similarity.matrix),k=6,diss=TRUE)
+pam.7 <- pam(as.dist(similarity.matrix),k=7,diss=TRUE)
+pam.8 <- pam(as.dist(similarity.matrix),k=8,diss=TRUE)
+pam.9 <- pam(as.dist(similarity.matrix),k=9,diss=TRUE)
+pam.10 <- pam(as.dist(similarity.matrix),k=10,diss=TRUE)
+
+
+## La función silhouette nos permite calcular la silueta de un clustering que sirve de medida
+## para la bondad de dicho clustering.
+sil2 <- silhouette(hclust.2,dist=similarity.matrix)
+sil3 <- silhouette(hclust.3,dist=similarity.matrix)
+sil4 <- silhouette(hclust.4,dist=similarity.matrix)
+sil5 <- silhouette(hclust.5,dist=similarity.matrix)
+sil6 <- silhouette(hclust.6,dist=similarity.matrix)
+sil7 <- silhouette(hclust.7,dist=similarity.matrix)
+sil8 <- silhouette(hclust.8,dist=similarity.matrix)
+sil9 <- silhouette(hclust.9,dist=similarity.matrix)
+sil10 <- silhouette(hclust.10,dist=similarity.matrix)
+
+plot(sil3,border="blue")
+
+hclust.sil.values <- c(summary(sil2)[["avg.width"]],summary(sil3)[["avg.width"]],summary(sil4)[["avg.width"]],summary(sil5)[["avg.width"]],summary(sil6)[["avg.width"]],summary(sil7)[["avg.width"]],summary(sil8)[["avg.width"]],summary(sil9)[["avg.width"]],summary(sil10)[["avg.width"]])
+
+sil2 <- silhouette(pam.2)
+sil3 <- silhouette(pam.3)
+sil4 <- silhouette(pam.4)
+sil5 <- silhouette(pam.5)
+sil6 <- silhouette(pam.6)
+sil7 <- silhouette(pam.7)
+sil8 <- silhouette(pam.8)
+sil9 <- silhouette(pam.9)
+sil10 <- silhouette(pam.10)
+
+pam.sil.values <- c(summary(sil2)[["avg.width"]],summary(sil3)[["avg.width"]],summary(sil4)[["avg.width"]],summary(sil5)[["avg.width"]],summary(sil6)[["avg.width"]],summary(sil7)[["avg.width"]],summary(sil8)[["avg.width"]],summary(sil9)[["avg.width"]],summary(sil10)[["avg.width"]])
+
+## Representamos para los dos métodos de clustering, jerárquico y pam, y para diferentes números
+## de clústeres la silueta correspondiente para elegir la mejor combinación de método de 
+## clustering y número de clústeres.
+
+plot(2:10,pam.sil.values,type="o",col="blue",pch=0,ylim=c(0.3,0.8),xlab="Number of clusters",ylab="Silhouette",lwd=3)
+lines(2:10,hclust.sil.values,type="o",col="red",pch=1,xlab="",ylab="",lwd=3)
+legend("topright",legend=c("PAM","HCLUST"),col=c("blue","red"),pch=c(0,1),lwd=3)
+
+## Visualización de clústeres
+pam.2[["clustering"]]
+
+clustering.pam.2 <- pam.2[["clustering"]]
+write.table(clustering.pam.2,file="pam_2.txt", quote=F, sep = "\t")
+
+library(annaffy)
+
+cluster1.pam2 <- names(which(pam.2[["clustering"]] == 1))
+cluster2.pam2 <- names(which(pam.2[["clustering"]] == 2))
+
+
+cluster1.pam2.table <- aafTableAnn(cluster1.pam2, "ath1121501.db", aaf.handler())
+cluster2.pam2.table <- aafTableAnn(cluster2.pam2, "ath1121501.db", aaf.handler())
+
+
+saveHTML(cluster1.pam2.table, file="cluster_1_annotation.html")
+saveHTML(cluster2.pam2.table, file="cluster_2_annotation.html")
+
+saveText(cluster1.pam2.table, file="cluster_1_annotation.txt")
+saveText(cluster2.pam2.table, file="cluster_2_annotation.txt")
+
+```
+
+
+También podemos calcular los perfiles de expresión de los genes de estos clústeres y compararlos entre sí. Como podemos observar en las distintas condiciones en los dos clústeres presentan un perfil simétrico porque probablemente un clúster tenga efecto inhibitorio sobre el otro.
+
+
+```{r}
+
+#Podemos calcular los niveles de expresión de los genes de estos clústeres y compararlos entre sí en uno o varios gráficos:
+
+expr.cluster1.pam2 <- diff.expr[,cluster1.pam2]
+expr.cluster2.pam2 <- diff.expr[,cluster2.pam2]
+
+
+mean.profile.cluster1.pam2 <- rowMeans(expr.cluster1.pam2)
+mean.profile.cluster2.pam2 <- rowMeans(expr.cluster2.pam2)
+
+
+plot(mean.profile.cluster1.pam2,type="o",col="blue",ylim=c(7,10),xlab="Time",ylab="Expression Level",lwd=3,pch=0,main="Clusters 1 and 2")
+lines(mean.profile.cluster2.pam2,type="o",col="red",lwd=3,pch=1)
+legend("topright",legend=c("Cluster 1","Cluster 2"),col=c("blue","red"),pch=c(0,1),lwd=3)
+
+```
+
+
+
+### Visualización de los diferentes clústeres en la red de coexpresión génica. Generar una tabla resumen con columnas Clúster, Términos GO, Descripción y Genes Relevantes. 
+
+Clúster 1:
+
+Procesos:
+
+
+| Término de GO | Descripción                  | q-valor  | Genes representativos                                                                 | Clúster |
+|---------------|------------------------------|----------|---------------------------------------------------------------------------------------|---------|
+| GO:0050896    | response to stimulus         | 9.43E-15 | AT3G16350 AT5G18470  AT1G69890  AT5G60270  AT1G49570  AT1G78290  AT1G12010  AT3G45390 | 1       |
+| GO:0006950    | response to stress           | 1.72E-9  | AT5G60270  AT1G49570  AT1G69890  AT1G78290 AT3G45390  AT1G68620 AT5G23820             | 1       |
+| GO:0009607    | response to biotic stimulus  | 5.76E-8  | AT5G59260  AT5G60270  AT5G44870  AT5G43580  AT3G45390  AT4G29050  AT3G01290           | 1       |
+| GO:0071456    | cellular response to hypoxia | 7.86E-7  | AT5G66650  AT1G76600 AT3G10020  AT1G69890  AT1G33055 AT5G42200  AT1G19530  AT1G10140  | 1       |
+
+Funciones:
+
+| Término de GO | Descripción             | q-valor | Genes representativos                                                                 | Clúster |
+|---------------|-------------------------|---------|---------------------------------------------------------------------------------------|---------|
+| GO:0020037    | heme binding            | 9.38E-3 | AT4G08780  AT5G06730  AT1G71695  AT1G49570  AT5G47000  AT3G03670  AT5G64120           | 1       |
+| GO:0046906    | tetrapyrrole binding    | 7.94E-3 | AT4G08780  AT5G06730  AT1G71695  AT1G49570  AT5G47000 AT3G03670                       | 1       |
+| GO:0016491    | oxidoreductase activity | 1.38E-4 | AT2G38240  AT1G12010  AT4G20930  AT5G58660  AT5G15120  AT2G25450  AT4G35760 AT1G12200 | 1       |
+| GO:0051213    | dioxygenase activity    | 7.61E-2 | AT2G38240  AT1G12010  AT5G05600  AT5G58660 AT5G15120                                  | 1       |
+
+Componentes:
+
+| Término de GO | Descripción                      | q-valor | Genes representativos                                                       | Clúster |
+|---------------|----------------------------------|---------|-----------------------------------------------------------------------------|---------|
+| GO:0005618    | cell wall                        | 1.43E-2 | AT5G18470 AT1G71695  AT4G19420  AT3G05950  AT1G17860                        | 1       |
+| GO:0030312    | external encapsulating structure | 2.86E-2 | AT2G34930  AT5G18470  AT1G71695  AT4G19420  AT3G05950                       | 1       |
+| GO:0099503    | secretory vesicle                | 1.39E-2 | AT2G43590  AT1G21680  AT4G16260  AT1G17860 AT5G57655                        | 1       |
+| GO:0005576    | extracellular region             | 4.83E-2 | AT5G18470  AT1G49570  AT5G60270  AT5G53490  AT3G45390  AT5G23820  AT3G05950 | 1       |
+
+Clúster 2:
+
+Procesos:
+
+| Término de GO | Descripción                          | q-valor | Genes representativos                                                       | Clúster |
+|---------------|--------------------------------------|---------|-----------------------------------------------------------------------------|---------|
+| GO:0034756    | regulation of iron ion transport     | 4.49E-3 | AT1G47400  AT1G74770  AT1G18910                                             | 2       |
+| GO:0006879    | cellular iron ion homeostasis        | 4.68E-3 | AT1G21140  AT1G74770  AT1G18910  AT1G76800                                  | 2       |
+| GO:0009804    | coumarin metabolic process           | 3.99E-3 | AT3G12900  AT1G28680  AT3G13610                                             | 2       |
+| GO:0071554    | cell wall organization or biogenesis | 7.37E-7 | AT3G47380  AT2G24980  AT2G33570  AT4G08410  AT2G36570  AT5G06200  AT5G67210 | 2       |
+
+Funciones:
+
+| Término de GO | Descripción                | q-valor | Genes representativos                                                                 | Clúster |
+|---------------|----------------------------|---------|---------------------------------------------------------------------------------------|---------|
+| GO:0003824    | catalytic activity         | 7.35E-4 | AT5G60280 AT5G23910  AT1G57590  AT1G32740  AT3G27950  AT1G35910  AT1G48300  AT1G56670 | 2       |
+| GO:0003777    | microtubule motor activity | 2.38E-2 | AT1G09170  AT3G44050  AT5G23910  AT2G47500  AT5G60930  AT4G38950                      | 2       |
+| GO:0003774    | motor activity             | 2.14E-2 | AT1G09170  AT3G44050  AT5G23910  AT2G47500  AT5G60930                                 | 2       |
+
+Componentes:
+
+| Término de GO | Descripción                           | q-valor | Genes representativos                                                       | Clúster |
+|---------------|---------------------------------------|---------|-----------------------------------------------------------------------------|---------|
+| GO:0005576    | extracellular region                  | 2.23E-3 | AT5G13900  AT5G07030  AT1G31335 AT1G57590  AT5G50800  AT5G20790             | 2       |
+| GO:0046658    | anchored component of plasma membrane | 1.01E-1 | AT3G27200  AT5G55180  AT5G64080  AT5G42720 AT5G26330                        | 2       |
+| GO:0005618    | cell wall                             |         | AT2G39040  AT5G07030  AT1G57590  AT2G46710  AT3G01190  AT5G11420  AT5G15490 | 2       |
+
+## Generación de las tablas en formato html y txt correspondiente y  un enriquecimiento de términos de GO. 
+
+
+# Conclusiones
+
+El objetivo de estudio es analizar el transcriptoma de Arabidopsis thaliana para entender como la pérdida de función en el gen URI afecta a las vías de señalización de defiencia de hierro. En nuestro caso usamos para el análisis 4 condiciones: WT en condiciones de deficientes de Fe, WT en condiciones suficientes de Fe, uri en condiciones deficientes de Fe y uri en condiciones suficientes de Fe. 
+
+Al estudiar esto, obtuvimos que 1279 genes se expreseban diferencialmente. De estos genes tan solo 64 se considerabn hubs o nodos concentradores. 
+
+Tras analizar mediante enriquecimiento de ontología usando GOrilla y REVigo pudimos identificar los principales procesos en los que se involucran estos hubs. Destacan sobre todo las respuestas al estímulo biótico, respuesta a estímulos externos, regulación de la vía de señalización mediada por el ácido jasmónico y  respuesta a los oomicetos. Por otro lado en cuanto a funciones destaca la acción de hidrolasas del ácido jasmónico. 
+
+Tras los análisis mediante técnicas de clustering observamos como la red se dividía en 2 clústeres, el clúster 1 con 653 genes y el clúster 2 con 626 genes. 
+
+En cuanto al clúster 1 los princpales procesos involucrados son respuesta al estrés, respuesta a estímulos bióticos y respuesta celular a hipoxia. Las principales funciones de los genes del clúster 1 son favorecer uniones de grupos hemos, uniones de anillos tetrapirrólicos, actividad oxidoreductasa entre otros.
+
+En cuanto al clúster 2, los genes están involucrados principalmente en el metabolismo del Fe, destacan la regulación del transporte de iones Fe, el control de la homeostasis celular del hierro, procesos metabólicos de la cumarina y organización de la pared celular. En cuanto a las funciones destacan sobre todo actividades catlíticas y control de la actividad de microtúbulos. 
+
+Como podemos observar hay una clara diferencia entre los genes involucrados en el clúster 1 y aquellos involucrados en el clúster 2. Principalmente en el clúster 1 se encargan de la defensa a patógenos como los oomicetos y respuesta a situaciones de hipoxia, sin embargo, en el clúster 2 destacan sobre todo procesos de control de metabolismo del Fe.
+
+En referencia al artículo podemos observar una clara similitud sobre todo en funciones como respuesta de defensa frente a patógenos y regulación del metabolismo del Fe, respuesta a varios hormonas, entre otras.
+
+Para finalizar el análisis compararemos los perfiles de expresión para cada condición obtenidos previamente.
+
+Por un lado si observamos el clúster 1, vemos un pico de expresión significativamente superior en la condición de uri en comparación con el resto de condiciones. Como hemos hablado en el clúster se encuentran procesos relacionados con la defensa a patógenos, por lo que podemos confirmar que el factor uri está implicado en la respuesta a estímulos y estreses bióticos.
+
+Finalmente, podemos observar que en el clúster 2 se encuentran los genes involucrados en el metabolismo del Fe, así si comparamos los distintos niveles de expresión en cada condición, podemos ver que la línea del mutante uri tiene niveles significativamente más bajos que la línea del WT. Con esto podemos concluir que ha funcionado el experimento de línea mutante y se muestra la importancia del factor URI en las vías de señalización de la defiencia de hierro.
+
+
+
+# Referencias
+
+https://pubmed.ncbi.nlm.nih.gov/31776249/
+https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE137201
+http://cbl-gorilla.cs.technion.ac.il/
+http://revigo.irb.hr/
+https://www.tablesgenerator.com/markdown_tables
